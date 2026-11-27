@@ -1,5 +1,11 @@
+// prisma/seed.ts
+// Наполнение базы демо-данными: тестовый пользователь, категории и расходы.
+// Запуск: npx prisma db seed
+
 import { PrismaClient } from "@prisma/client";
 import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
+import bcrypt from "bcryptjs";
+
 const prisma = new PrismaClient({
   adapter: new PrismaBetterSqlite3({
     url: process.env.DATABASE_URL ?? "file:./prisma/dev.db",
@@ -30,24 +36,32 @@ const EXPENSES: Array<{
 
 async function main() {
   const email = "demo@example.com";
+
+  // 1. Демо-пользователь с настоящим bcrypt-хешем пароля demo1234
+  const hashedPassword = await bcrypt.hash("demo1234", 10);
+
   const user = await prisma.user.upsert({
     where: { email },
-    update: {},
+    update: {}, // существующего не перезаписываем — его траты сохранятся
     create: {
       email,
-      name: "Demo User",
-      passwordHash: "$2b$10$notarealhashdemoonly", // подменим на реальный bcrypt при подключении auth
+      password: hashedPassword,
     },
   });
 
+  // 2. Категории: создаём только если ещё нет (без @@unique — ищем вручную)
   for (const name of CATEGORIES) {
-    await prisma.category.upsert({
-      where: { userId_name: { userId: user.id, name } },
-      update: {},
-      create: { name, userId: user.id },
+    const category = await prisma.category.findFirst({
+      where: { userId: user.id, name },
     });
+    if (!category) {
+      await prisma.category.create({
+        data: { userId: user.id, name },
+      });
+    }
   }
 
+  // 3. Демо-расходы: чистим старые демо-данные и создаём заново
   const categories = await prisma.category.findMany({ where: { userId: user.id } });
   const byName = new Map(categories.map((c) => [c.name, c.id]));
 
@@ -63,7 +77,9 @@ async function main() {
     })),
   });
 
-  console.log(`Готово: пользователь ${email}, ${CATEGORIES.length} категорий, ${EXPENSES.length} расходов.`);
+  console.log(
+    `Готово: пользователь ${email}, ${CATEGORIES.length} категорий, ${EXPENSES.length} расходов.`,
+  );
 }
 
 main()

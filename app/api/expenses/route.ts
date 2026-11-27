@@ -1,68 +1,56 @@
-import { PrismaClient } from "@prisma/client";
-import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-
-const prisma = new PrismaClient({
-  adapter: new PrismaBetterSqlite3({
-    url: process.env.DATABASE_URL ?? "file:./prisma/dev.db",
-  }),
-});
+import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { getSessionUserId } from "@/lib/session";
 
 export async function GET(request: Request) {
+  const userId = getSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json({ error: "Требуется авторизация" }, { status: 401 });
+  }
+
   const { searchParams } = new URL(request.url);
+  const where: Prisma.ExpenseWhereInput = { userId };
+
+  // фильтр по категории
   const categoryId = searchParams.get("categoryId");
-  const page = parseInt(searchParams.get("page") || "1", 10);
-  const limit = parseInt(searchParams.get("limit") || "10", 10);
-
-  const skip = (page - 1) * limit;
-
-  const where : { userId: number; categoryId?: number } = { userId: 1};
   if (categoryId) {
-    where.categoryId = parseInt(categoryId, 10);
+    const id = Number(categoryId);
+    if (Number.isInteger(id)) {
+      where.categoryId = id;
+    }
   }
 
-  const [expenses, total] = await Promise.all([
-    prisma.expense.findMany({
-      where,
-      include: { category: true },
-      orderBy: { date: "desc" },
-      skip,
-      take: limit,
-    }),
-    prisma.expense.count({ where }),
-  ]);
-
-  return new Response(
-    JSON.stringify({
-      data: expenses,
-      pagination: { page, limit, total },
-    }),
-    { headers: { "Content-Type": "application/json" } }
-  );
-}
-
-export async function POST(request: Request) {
-  const body = await request.json();
-  const { amount, description, categoryId, date } = body;
-
-  if (!amount || typeof amount !== "number" || !categoryId) {
-    return new Response(JSON.stringify({ error: "amount (number) и categoryId обязательны" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+  // фильтр по диапазону дат
+  const dateFilter: Prisma.DateTimeFilter = {};
+  const from = searchParams.get("from");
+  const to = searchParams.get("to");
+  if (from) {
+    const d = new Date(from);
+    if (!Number.isNaN(d.getTime())) {
+      dateFilter.gte = d; // >= начала дня
+    }
+  }
+  if (to) {
+    const d = new Date(to);
+    if (!Number.isNaN(d.getTime())) {
+      d.setHours(23, 59, 59, 999); // включаем весь день «до»
+      dateFilter.lte = d;
+    }
+  }
+  if (dateFilter.gte || dateFilter.lte) {
+    where.date = dateFilter;
   }
 
-  const expense = await prisma.expense.create({
-    data: {
-      userId: 1,
-      amount,
-      description: description || null,
-      categoryId: parseInt(String(categoryId), 10),
-      date: date ? new Date(date) : new Date(),
-    },
+  const expenses = await prisma.expense.findMany({
+    where,
+    include: { category: true },
+    orderBy: { date: "desc" },
   });
 
-  return new Response(JSON.stringify(expense), {
-    status: 201,
-    headers: { "Content-Type": "application/json" },
+  return NextResponse.json({
+    data: expenses,
+    filters: { categoryId, from, to },
+    pagination: { page: 1, limit: expenses.length, total: expenses.length },
   });
 }

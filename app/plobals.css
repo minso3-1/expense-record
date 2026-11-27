@@ -1,0 +1,7 @@
+/* чтобы поля ввода, селекты и кнопки наследовали шрифт Playfair Display */
+input,
+select,
+textarea,
+button {
+  font-family: inherit;
+}

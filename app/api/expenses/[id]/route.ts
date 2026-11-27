@@ -1,89 +1,115 @@
-import { PrismaClient } from "@prisma/client";
-import { PrismaBetterSqlite3 } from "@prisma/adapter-better-sqlite3";
-
-const prisma = new PrismaClient({
-  adapter: new PrismaBetterSqlite3({
-    url: process.env.DATABASE_URL ?? "file:./prisma/dev.db",
-  }),
-});
+import { NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getSessionUserId } from "@/lib/session";
 
 type Params = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Params) {
+  const userId = getSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json({ error: "Требуется авторизация" }, { status: 401 });
+  }
+
   const { id } = await params;
-  const expense = await prisma.expense.findUnique({
-    where: { id: parseInt(id, 10) },
+  const expenseId = parseInt(id, 10);
+  if (Number.isNaN(expenseId)) {
+    return NextResponse.json({ error: "Некорректный id" }, { status: 400 });
+  }
+
+  const expense = await prisma.expense.findFirst({
+    where: { id: expenseId, userId },
     include: { category: true },
   });
 
-  if (!expense || expense.userId !== 1) {
-    return new Response(JSON.stringify({ error: "Расход не найден" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" },
-    });
+  if (!expense) {
+    return NextResponse.json({ error: "Расход не найден" }, { status: 404 });
   }
 
-  return new Response(JSON.stringify(expense), {
-    headers: { "Content-Type": "application/json" },
-  });
+  return NextResponse.json(expense);
 }
 
 export async function PUT(request: Request, { params }: Params) {
-  const { id } = await params;
-  const body = await request.json();
-
-  const existing = await prisma.expense.findUnique({
-    where: { id: parseInt(id, 10) },
-  });
-
-  if (!existing || existing.userId !== 1) {
-    return new Response(JSON.stringify({ error: "Расход не найден" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" },
-    });
+  const userId = getSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json({ error: "Требуется авторизация" }, { status: 401 });
   }
 
+  const { id } = await params;
+  const expenseId = parseInt(id, 10);
+  if (Number.isNaN(expenseId)) {
+    return NextResponse.json({ error: "Некорректный id" }, { status: 400 });
+  }
+
+  const body = await request.json().catch(() => null);
   const data: Record<string, unknown> = {};
-  if (body.amount !== undefined) data.amount = body.amount;
-  if (body.description !== undefined) data.description = body.description || null;
-  if (body.categoryId !== undefined) data.categoryId = parseInt(String(body.categoryId), 10);
-  if (body.date !== undefined) data.date = new Date(body.date);
+
+  if (body?.amount !== undefined) {
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return NextResponse.json(
+        { code: "INVALID_AMOUNT", error: "Сумма должна быть числом больше нуля" },
+        { status: 400 },
+      );
+    }
+    data.amount = amount;
+  }
+
+  if (body?.description !== undefined) {
+    data.description =
+      typeof body.description === "string" && body.description.trim()
+        ? body.description.trim()
+        : null;
+  }
+
+  if (body?.date !== undefined) {
+    const parsed = new Date(body.date);
+    if (Number.isNaN(parsed.getTime())) {
+      return NextResponse.json(
+        { code: "INVALID_DATE", error: "Некорректная дата" },
+        { status: 400 },
+      );
+    }
+    data.date = parsed;
+  }
 
   if (Object.keys(data).length === 0) {
-    return new Response(JSON.stringify({ error: "Нет полей для изменения" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+    return NextResponse.json({ error: "Нет полей для обновления" }, { status: 400 });
   }
 
-  const expense = await prisma.expense.update({
-    where: { id: existing.id },
-    data,
-    include: { category: true },
-  });
-
-  return new Response(JSON.stringify(expense), {
-    headers: { "Content-Type": "application/json" },
-  });
+  try {
+    const expense = await prisma.expense.update({
+      where: { id: expenseId },
+      data,
+      include: { category: true },
+    });
+    if (expense.userId !== userId) {
+      return NextResponse.json({ error: "Расход не найден" }, { status: 404 });
+    }
+    return NextResponse.json(expense);
+  } catch {
+    return NextResponse.json({ error: "Расход не найден" }, { status: 404 });
+  }
 }
 
 export async function DELETE(request: Request, { params }: Params) {
-  const { id } = await params;
-
-  const existing = await prisma.expense.findUnique({
-    where: { id: parseInt(id, 10) },
-  });
-
-  if (!existing || existing.userId !== 1) {
-    return new Response(JSON.stringify({ error: "Расход не найден" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" },
-    });
+  const userId = getSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json({ error: "Требуется авторизация" }, { status: 401 });
   }
 
-  await prisma.expense.delete({ where: { id: existing.id } });
+  const { id } = await params;
+  const expenseId = parseInt(id, 10);
+  if (Number.isNaN(expenseId)) {
+    return NextResponse.json({ error: "Некорректный id" }, { status: 400 });
+  }
 
-  return new Response(JSON.stringify({ ok: true, id: existing.id }), {
-    headers: { "Content-Type": "application/json" },
+  const deleted = await prisma.expense.deleteMany({
+    where: { id: expenseId, userId },
   });
+
+  if (deleted.count === 0) {
+    return NextResponse.json({ error: "Расход не найден" }, { status: 404 });
+  }
+
+  return NextResponse.json({ ok: true });
 }
