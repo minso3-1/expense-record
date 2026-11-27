@@ -12,6 +12,14 @@ const rub = new Intl.NumberFormat("ru-RU", {
   currency: "RUB",
 });
 
+// API может прислать массив или обёртку { data: {...} } — распаковываем
+function unwrap(raw: unknown): unknown {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return (raw as Record<string, unknown>).data;
+  }
+  return raw;
+}
+
 export default function SummaryClient() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [hasAnyExpenses, setHasAnyExpenses] = useState(true);
@@ -34,15 +42,19 @@ export default function SummaryClient() {
         if (!r.ok) throw new Error();
         return r.json();
       })
-      .then((data: Summary) => {
+      .then((raw: unknown) => {
+        const payload = unwrap(raw);
+        if (!payload || typeof payload !== "object") throw new Error();
+        const data = payload as Summary;
         setSummary(data);
         // если и в месяце пусто — проверим, есть ли траты вообще
-        if (!data.items.length) {
+        if (!data.items || !data.items.length) {
           return fetch("/api/expenses")
             .then((r) => r.json())
-            .then((all) =>
-              setHasAnyExpenses(Array.isArray(all) && all.length > 0)
-            );
+            .then((all) => {
+              const list = unwrap(all);
+              setHasAnyExpenses(Array.isArray(list) && list.length > 0);
+            });
         }
         setHasAnyExpenses(true);
       })
@@ -51,6 +63,7 @@ export default function SummaryClient() {
   }, [month]);
 
   if (loading && summary === null) return <Spinner />;
+
   if (error && summary === null) {
     return <EmptyState title="Что-то пошло не так" text={error} />;
   }
@@ -68,7 +81,7 @@ export default function SummaryClient() {
   }
 
   // траты есть, но в выбранном месяце — пусто
-  if (summary && summary.items.length === 0) {
+  if (summary && (!summary.items || summary.items.length === 0)) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-8">
         <EmptyState

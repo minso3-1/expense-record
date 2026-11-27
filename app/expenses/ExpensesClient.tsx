@@ -19,6 +19,18 @@ const rub = new Intl.NumberFormat("ru-RU", {
   currency: "RUB",
 });
 
+function toExpenseList(data: unknown): Expense[] {
+  if (Array.isArray(data)) return data as Expense[];
+  if (data && typeof data === "object") {
+    const obj = data as Record<string, unknown>;
+    if (Array.isArray(obj.data)) return obj.data as Expense[];
+    if (Array.isArray(obj.data)) return obj.data as Expense[];
+    if (Array.isArray(obj.expenses)) return obj.expenses as Expense[];
+    if (Array.isArray(obj.items)) return obj.items as Expense[];
+  }
+  return [];
+}
+
 export default function ExpensesClient() {
   const [expenses, setExpenses] = useState<Expense[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -50,7 +62,17 @@ export default function ExpensesClient() {
     try {
       const res = await fetch(`/api/expenses?${params.toString()}`);
       if (!res.ok) throw new Error();
-      setExpenses(await res.json());
+      const data = await res.json();
+      const list = toExpenseList(data);
+      // пустой список от обёртки без массива внутри — тоже ошибка формы
+      if (!Array.isArray(data) && list.length === 0 && data !== null) {
+        const obj = data as Record<string, unknown> | null;
+        const hasWrapper =
+          obj !== null &&
+          (Array.isArray(obj.expenses) || Array.isArray(obj.items));
+        if (!hasWrapper) throw new Error();
+      }
+      setExpenses(list);
     } catch {
       setError("Не удалось загрузить расходы");
     } finally {
@@ -62,12 +84,18 @@ export default function ExpensesClient() {
     load();
   }, [load]);
 
-  useEffect(() => {
+    useEffect(() => {
     fetch("/api/categories")
       .then((r) => r.json())
-      .then(setCategories)
+      .then((data: unknown) => {
+        let list: unknown = data;
+        if (data && typeof data === "object" && !Array.isArray(data)) {
+          list = (data as Record<string, unknown>).data;
+        }
+        if (Array.isArray(list)) setCategories(list as Category[]);
+      })
       .catch(() => {});
-  }, []);
+    }, []);
 
   async function addExpense(e: React.FormEvent) {
     e.preventDefault();
