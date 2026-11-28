@@ -1,4 +1,6 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import { cookies } from "next/headers";
+import { connection } from "next/server";
 
 const SECRET = process.env.AUTH_SECRET ?? "dev-secret";
 const COOKIE = "session";
@@ -33,8 +35,17 @@ export function createSessionCookie(userId: number) {
   };
 }
 
+// для route handlers (/api/...): cookie читается из request
 export function getSessionUserId(request: Request): number | null {
   const raw = request.headers.get("cookie") ?? "";
   const match = raw.match(new RegExp(`${COOKIE}=([^;]+)`));
   return match ? verify(match[1]) : null;
+}
+
+// для серверных компонентов (страниц): cookie читается через next/headers
+export async function getCurrentUserId(): Promise<number | null> {
+  await connection(); // страница зависит от запроса — не пререндерить
+  const store = await cookies();
+  const raw = store.get(COOKIE)?.value;
+  return raw ? verify(raw) : null;
 }

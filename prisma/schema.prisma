@@ -10,8 +10,10 @@ model User {
   id       Int      @id @default(autoincrement())
   email    String   @unique
   password String
+  name     String?
   expenses Expense[]
   category Category[]
+  budget  Budget[]
 }
 
 model Category {
@@ -34,4 +36,15 @@ model Expense {
   category Category @relation(fields: [categoryId], references: [id])
 
   @@index([userId])
+}
+
+model Budget {
+  id     Int    @id @default(autoincrement())
+  userId Int
+  month  String
+  amount Float
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, month])
 }

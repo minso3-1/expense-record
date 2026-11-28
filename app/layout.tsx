@@ -1,16 +1,9 @@
 import type { Metadata } from "next";
-import { Playfair_Display } from "next/font/google";
 import "./globals.css";
 
-// подключаем Playfair Display: жирное начертание, латиница + кириллица
-const playfair = Playfair_Display({
-  subsets: ["latin", "cyrillic"],
-  weight: "700",
-});
-
 export const metadata: Metadata = {
-  title: "Мои расходы",
-  description: "Приложение для учёта личных трат",
+  title: "Expense Tracker",
+  description: "Учёт личных расходов",
 };
 
 export default function RootLayout({
@@ -20,7 +13,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="ru">
-      <body className={playfair.className}>{children}</body>
+      <body className="bg-[#ff69b4] text-white min-h-screen antialiased">
+        {children}
+      </body>
     </html>
   );
 }

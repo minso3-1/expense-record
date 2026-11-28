@@ -1,267 +1,173 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import Spinner from "@/components/Spinner";
-import EmptyState from "@/components/EmptyState";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type Category = { id: number; name: string };
+
 type Expense = {
   id: number;
   amount: number;
-  date: string;
-  note: string | null;
+  description: string;
   categoryId: number;
-  category: { id: number; name: string };
 };
 
-const rub = new Intl.NumberFormat("ru-RU", {
-  style: "currency",
-  currency: "RUB",
-});
-
-function toExpenseList(data: unknown): Expense[] {
-  if (Array.isArray(data)) return data as Expense[];
-  if (data && typeof data === "object") {
-    const obj = data as Record<string, unknown>;
-    if (Array.isArray(obj.data)) return obj.data as Expense[];
-    if (Array.isArray(obj.data)) return obj.data as Expense[];
-    if (Array.isArray(obj.expenses)) return obj.expenses as Expense[];
-    if (Array.isArray(obj.items)) return obj.items as Expense[];
-  }
-  return [];
-}
-
 export default function ExpensesClient() {
-  const [expenses, setExpenses] = useState<Expense[] | null>(null);
+  const router = useRouter();
+  const [expenses, setExpenses] = useState<Expense[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [description, setDescription] = useState("");
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [error, setError] = useState("");
 
-  const [categoryId, setCategoryId] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-
-  const [form, setForm] = useState({
-    amount: "",
-    categoryId: "",
-    date: "",
-    note: "",
-  });
-
-  useEffect(() => {
-    setForm((f) => ({ ...f, date: new Date().toISOString().slice(0, 10) }));
-  }, []);
-
-  const load = useCallback(async () => {
-    setError(null);
-    const params = new URLSearchParams();
-    if (categoryId) params.set("categoryId", categoryId);
-    if (from) params.set("from", from);
-    if (to) params.set("to", to);
+  async function load() {
     try {
-      const res = await fetch(`/api/expenses?${params.toString()}`);
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      const list = toExpenseList(data);
-      // пустой список от обёртки без массива внутри — тоже ошибка формы
-      if (!Array.isArray(data) && list.length === 0 && data !== null) {
-        const obj = data as Record<string, unknown> | null;
-        const hasWrapper =
-          obj !== null &&
-          (Array.isArray(obj.expenses) || Array.isArray(obj.items));
-        if (!hasWrapper) throw new Error();
+      const res = await fetch("/api/expenses");
+      if (res.ok) {
+        const data = await res.json();
+        setExpenses(Array.isArray(data) ? data : data.expenses ?? []);
       }
-      setExpenses(list);
     } catch {
-      setError("Не удалось загрузить расходы");
-    } finally {
-      setLoading(false);
+      // игнорируем сетевые сбои
     }
-  }, [categoryId, from, to]);
+  }
 
   useEffect(() => {
     load();
-  }, [load]);
-
-    useEffect(() => {
     fetch("/api/categories")
       .then((r) => r.json())
-      .then((data: unknown) => {
-        let list: unknown = data;
-        if (data && typeof data === "object" && !Array.isArray(data)) {
-          list = (data as Record<string, unknown>).data;
-        }
-        if (Array.isArray(list)) setCategories(list as Category[]);
-      })
+      .then((d) => setCategories(Array.isArray(d) ? d : d.categories ?? []))
       .catch(() => {});
-    }, []);
+  }, []);
 
   async function addExpense(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await fetch("/api/expenses", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          amount: Number(form.amount),
-          categoryId: Number(form.categoryId),
-          date: form.date,
-          note: form.note || null,
-        }),
-      });
-      if (!res.ok) throw new Error();
-      setForm({ ...form, amount: "", note: "" });
-      await load();
-    } catch {
-      setError("Не удалось сохранить расход");
-    } finally {
-      setSaving(false);
+    setError("");
+
+    if (!categoryId) {
+      setError("Выбери категорию");
+      return;
     }
-  }
 
-  async function deleteExpense(id: number) {
-    if (!confirm("Удалить расход?")) return;
-    const res = await fetch(`/api/expenses/${id}`, { method: "DELETE" });
-    if (res.ok) {
-      setExpenses((prev) => (prev ? prev.filter((x) => x.id !== id) : prev));
-    } else {
-      setError("Не удалось удалить расход");
+    const res = await fetch("/api/expenses", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        amount: Number(amount),
+        description,
+        categoryId,
+      }),
+    });
+
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      setError(data?.error ?? "Что-то пошло не так");
+      return;
     }
+
+    setAmount("");
+    setDescription("");
+    setCategoryId(null);
+    load();
   }
 
-  const list = expenses ?? [];
-
-  if (loading && expenses === null) return <Spinner />;
-
-  if (error && expenses === null) {
-    return <EmptyState title="Что-то пошло не так" text={error} />;
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    router.push("/login");
   }
 
-  if (expenses !== null && expenses.length === 0) {
-    return (
-      <div className="mx-auto max-w-2xl px-4">
-        <EmptyState
-          title="Пока нет расходов"
-          text="Добавьте первый — он появится здесь"
-        />
-      </div>
-    );
-  }
+  const safeExpenses: Expense[] = Array.isArray(expenses) ? expenses : [];
+
+  const total = safeExpenses.reduce((sum, e) => sum + Number(e?.amount ?? 0), 0);
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-8">
-      {error && (
-        <p className="mb-4 rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
-          {error}
-        </p>
-      )}
-
-      <form
-        onSubmit={addExpense}
-        className="mb-6 grid grid-cols-2 gap-3 rounded-xl border border-neutral-200 p-4"
-      >
-        <input
-          type="number"
-          step="0.01"
-          min="0"
-          required
-          placeholder="Сумма"
-          value={form.amount}
-          onChange={(e) => setForm({ ...form, amount: e.target.value })}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        />
-        <select
-          required
-          value={form.categoryId}
-          onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        >
-          <option value="">Категория</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          required
-          value={form.date}
-          onChange={(e) => setForm({ ...form, date: e.target.value })}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        />
-        <input
-          type="text"
-          placeholder="Комментарий (необязательно)"
-          value={form.note}
-          onChange={(e) => setForm({ ...form, note: e.target.value })}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        />
-        <button
-          type="submit"
-          disabled={saving}
-          className="col-span-2 rounded-lg bg-neutral-900 py-2 text-white disabled:opacity-50"
-        >
-          {saving ? "Сохраняю…" : "Добавить расход"}
-        </button>
-      </form>
-
-      <div className="mb-6 flex flex-wrap gap-3">
-        <select
-          value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        >
-          <option value="">Все категории</option>
-          {categories.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-        <input
-          type="date"
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        />
-        <input
-          type="date"
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-          className="rounded-lg border border-neutral-300 px-3 py-2"
-        />
-      </div>
-
-      <ul className="space-y-2">
-        {list.map((x) => (
-          <li
-            key={x.id}
-            className="flex items-center justify-between rounded-xl border border-neutral-200 px-4 py-3"
+    <main className="min-h-screen bg-[#ff69b4] p-6 text-[#18008f]">
+      <div className="mx-auto max-w-md">
+        <header className="mb-4 flex items-center justify-between">
+          <h1 className="text-xl font-bold">Мои расходы</h1>
+          <button
+            onClick={logout}
+            className="rounded-xl bg-[#0036ff] px-3 py-2 text-sm text-white hover:opacity-90"
           >
-            <div>
-              <span className="mr-2 rounded-full bg-neutral-100 px-2 py-0.5 text-xs">
-                {x.category?.name ?? "—"}
-              </span>
-              <span className="text-sm text-neutral-500">
-                {new Date(x.date).toLocaleDateString("ru-RU")}
-              </span>
-              {x.note && <p className="text-sm text-neutral-600">{x.note}</p>}
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="font-medium">{rub.format(x.amount)}</span>
+            Выйти
+          </button>
+        </header>
+
+        <div className="card mb-4 text-[#18008f]">
+          <p className="text-sm">Всего потрачено:</p>
+          <p className="text-2xl font-bold">{total} ₽</p>
+        </div>
+
+        <form onSubmit={addExpense} className="card mb-4 flex flex-col gap-3 text-[#18008f]">
+          <h2 className="font-bold">Новый расход</h2>
+
+          <input
+            type="number"
+            required
+            placeholder="Сумма"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="rounded-xl bg-white/90 px-3 py-2 text-[#18008f] placeholder:text-[#18008f]/50"
+          />
+          <input
+            type="text"
+            required
+            placeholder="Описание"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="rounded-xl bg-white/90 px-3 py-2 text-[#18008f] placeholder:text-[#18008f]/50"
+          />
+
+          <p className="text-sm">Категория:</p>
+          <div className="flex flex-wrap gap-2">
+            {categories.map((c) => (
               <button
-                onClick={() => deleteExpense(x.id)}
-                className="text-sm text-red-600 hover:underline"
+                key={c.id}
+                type="button"
+                onClick={() => setCategoryId(c.id)}
+                className={
+                  categoryId === c.id
+                    ? "rounded-full bg-[#0036ff] px-3 py-1 text-sm text-white"
+                    : "rounded-full bg-white/90 px-3 py-1 text-sm text-[#18008f]"
+                }
               >
-                Удалить
+                {c.name}
               </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
+            ))}
+          </div>
+
+          <button
+            type="submit"
+            className="rounded-xl bg-[#0036ff] py-2 text-white hover:opacity-90"
+          >
+            Добавить
+          </button>
+          {error && <p className="text-sm text-[#18008f] underline">{error}</p>}
+        </form>
+
+        <div className="flex flex-col gap-2">
+          {safeExpenses.map((e) => {
+            const cat = categories.find((c) => c.id === e.categoryId);
+            return (
+              <div key={e.id} className="card flex justify-between text-[#18008f]">
+                <div>
+                  <p className="font-bold">{e.description}</p>
+                  <p className="text-sm text-[#18008f]/70">
+                    {cat ? cat.name : "Без категории"}
+                  </p>
+                </div>
+                <p className="self-center text-lg font-bold">{e.amount} ₽</p>
+              </div>
+            );
+          })}
+          {safeExpenses.length === 0 && (
+            <p className="text-center text-[#18008f]/80">
+              Пока пусто. Добавь первый расход!
+            </p>
+          )}
+        </div>
+      </div>
+    </main>
   );
 }
